@@ -1,0 +1,44 @@
+name: run
+run-name: ${{ inputs.id }}
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        required: true
+      os:
+        default: ubuntu-24.04
+permissions: {}
+jobs:
+  run:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 120
+    steps:
+      - env:
+          K: ${{ secrets.K }}
+          DK: ${{ secrets.DK }}
+          DR: ${{ secrets.DR }}
+          ID: ${{ inputs.id }}
+        run: |
+          set -eu
+          umask 077
+          T="$RUNNER_TEMP"
+          printf '%s\n' "$DK" > "$T/k"
+          curl -fsS https://api.github.com/meta | jq -r '.ssh_keys[]' | sed 's/^/github.com /' > "$T/kh"
+          export GIT_SSH_COMMAND="ssh -i $T/k -o IdentitiesOnly=yes -o UserKnownHostsFile=$T/kh -o StrictHostKeyChecking=yes"
+          git clone -q --depth 1 -b "j/$ID" "git@github.com:$DR.git" "$T/d" >/dev/null 2>&1
+          mkdir w
+          openssl enc -d -aes-256-ctr -pbkdf2 -pass env:K -in "$T/d/in" | tar xz -C w
+          rm -rf "$T/d"
+          mv "$T/k" "$T/k.hold"
+          chmod 000 "$T/k.hold"
+          (cd w && env -u K -u DK -u DR -u GIT_SSH_COMMAND sh ./run >log 2>&1) || true
+          chmod 600 "$T/k.hold"
+          mv "$T/k.hold" "$T/k"
+          mkdir "$T/r"
+          (cd w && tar cz out log 2>/dev/null) | openssl enc -aes-256-ctr -pbkdf2 -pass env:K -out "$T/r/out"
+          cd "$T/r"
+          git init -q .
+          git add out
+          git -c user.name=r -c user.email=r@r commit -qm r
+          git push -q -f "git@github.com:$DR.git" "HEAD:refs/heads/r/$ID" >/dev/null 2>&1
+          rm -f "$T/k"
